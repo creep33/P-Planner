@@ -2,8 +2,9 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-// Minimal in-memory chrome.storage.sync mock.
+// Minimal in-memory chrome.storage mock (sync + local).
 let data = {};
+let local = {};
 const listeners = [];
 globalThis.chrome = {
   storage: {
@@ -23,6 +24,14 @@ globalThis.chrome = {
         for (const k of [].concat(keys)) delete data[k];
       },
     },
+    local: {
+      async get(key) {
+        return key in local ? { [key]: structuredClone(local[key]) } : {};
+      },
+      async set(items) {
+        Object.assign(local, structuredClone(items));
+      },
+    },
     onChanged: { addListener: (cb) => listeners.push(cb) },
   },
 };
@@ -33,6 +42,7 @@ const at = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 
 beforeEach(() => {
   data = {};
+  local = {};
 });
 
 test('splitByDay cuts sessions at local midnight', () => {
@@ -232,6 +242,25 @@ test('prepareImport reports what the import will contain', () => {
   assert.equal(plan.items['p:p2'].folderId, null);
   assert.deepEqual(plan.items['d:p1'], { '2026-10-14': H });
   assert.equal(plan.items['d:p2'], undefined);
+});
+
+test('orphaned time is removed only after staying orphaned for a day', async () => {
+  const keep = await store.createProject('Keep');
+  await store.addManual(keep.id, H, '2026-10-14');
+  data['d:gone'] = { '2026-10-14': H }; // project deleted elsewhere while time was being added
+  data['d:late'] = { '2026-10-14': H }; // project key not synced yet
+  const t0 = at(2026, 10, 20, 9);
+
+  assert.deepEqual(await store.cleanupOrphans(t0), []);
+  assert.ok(data['d:gone'] && data['d:late']);
+
+  data['p:late'] = { id: 'late', name: 'Late', createdAt: 1, runningSince: null }; // arrives later
+  assert.deepEqual(await store.cleanupOrphans(t0 + 23 * H), []);
+
+  assert.deepEqual(await store.cleanupOrphans(t0 + 24 * H), ['d:gone']);
+  assert.equal(data['d:gone'], undefined);
+  assert.ok(data['d:late'] && data[`d:${keep.id}`]);
+  assert.deepEqual(local.orphanSince, {});
 });
 
 test('formatters', () => {

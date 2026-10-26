@@ -255,6 +255,27 @@ export async function addManual(id, ms, date) {
   await area().set({ [D + id]: compact(next) });
 }
 
+const ORPHAN_GRACE_MS = 24 * 3600000;
+
+// Time logged for a project that no longer exists (deleted on one device while another was still
+// adding time) is invisible but uses sync quota. It is removed only after staying orphaned for a
+// day on this device, so time whose project key is merely late to sync is never touched.
+export async function cleanupOrphans(now = Date.now()) {
+  const all = await area().get(null);
+  const orphans = Object.keys(all).filter((k) => k.startsWith(D) && !(P + k.slice(D.length) in all));
+  const { orphanSince = {} } = await chrome.storage.local.get('orphanSince');
+  const tracked = {};
+  const expired = [];
+  for (const k of orphans) {
+    const since = orphanSince[k] ?? now;
+    if (now - since >= ORPHAN_GRACE_MS) expired.push(k);
+    else tracked[k] = since;
+  }
+  if (expired.length) await area().remove(expired);
+  if (JSON.stringify(tracked) !== JSON.stringify(orphanSince)) await chrome.storage.local.set({ orphanSince: tracked });
+  return expired;
+}
+
 export function onChange(cb) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'sync' && Object.keys(changes).some(isOurKey)) cb(changes);
