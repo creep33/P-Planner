@@ -199,6 +199,41 @@ test('import keeps folders (v2) and accepts old backups without folders (v1)', a
   assert.equal(after.projects[0].folderId, null);
 });
 
+test('import rejects malformed ids and structures before writing anything', async () => {
+  const p = await store.createProject('Keep');
+  const before = structuredClone(data);
+  const bad = [
+    null,
+    { projects: 'nope' },
+    { projects: [null] },
+    { projects: [{ id: 'x'.repeat(37), name: 'Too long' }] },
+    { projects: [{ id: 'a b', name: 'Space' }] },
+    { projects: [{ id: '__proto__"><img>', name: 'Weird' }] },
+    { projects: [], folders: 'nope' },
+    { projects: [], folders: [{ id: 'ok', name: 5 }] },
+  ];
+  for (const b of bad) await assert.rejects(store.importData(b));
+  assert.deepEqual(data, before);
+  assert.ok(data[`p:${p.id}`]);
+});
+
+test('prepareImport reports what the import will contain', () => {
+  const plan = store.prepareImport({
+    folders: [{ id: 'f1', name: 'Clients', parentId: 'missing' }],
+    projects: [
+      { id: 'p1', name: 'A', folderId: 'f1', days: { '2026-10-14': H, nope: 5 } },
+      { id: 'p2', name: 'B', folderId: 'gone', days: 'x' },
+    ],
+  });
+  assert.equal(plan.projects, 2);
+  assert.equal(plan.folders, 1);
+  assert.equal(plan.items['f:f1'].parentId, null);
+  assert.equal(plan.items['p:p1'].folderId, 'f1');
+  assert.equal(plan.items['p:p2'].folderId, null);
+  assert.deepEqual(plan.items['d:p1'], { '2026-10-14': H });
+  assert.equal(plan.items['d:p2'], undefined);
+});
+
 test('formatters', () => {
   assert.equal(store.fmtShort(3 * H + 5 * 60000), '3h 05m');
   assert.equal(store.fmtClock(25 * H + 61000), '25:01:01');

@@ -277,13 +277,20 @@ export function toJSON({ projects, folders }) {
   );
 }
 
-// Replaces all current data with the backup's contents. Accepts v1 backups (no folders) too.
-export async function importData(data) {
-  if (!data || !Array.isArray(data.projects)) throw new Error('Invalid file');
-  const validId = (id) => typeof id === 'string' && id.length > 0;
+export const MAX_BACKUP_BYTES = 512 * 1024; // sync storage holds 100 KB, so real backups are far smaller
+
+// Ids this extension generates are 8 hex chars; anything outside this shape is rejected.
+const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,36}$/.test(id);
+const isObject = (x) => x !== null && typeof x === 'object';
+
+// Validates a parsed backup (v1 without folders, or v2) and returns the storage items to write.
+// Pure, so the caller can show what will change before anything is replaced.
+export function prepareImport(data) {
+  if (!isObject(data) || !Array.isArray(data.projects)) throw new Error('Invalid file');
+  if (data.folders !== undefined && !Array.isArray(data.folders)) throw new Error('Invalid file');
   const items = {};
-  for (const f of Array.isArray(data.folders) ? data.folders : []) {
-    if (!validId(f.id) || typeof f.name !== 'string') throw new Error('Invalid folder in file');
+  for (const f of data.folders || []) {
+    if (!isObject(f) || !validId(f.id) || typeof f.name !== 'string') throw new Error('Invalid folder in file');
     items[F + f.id] = {
       id: f.id,
       name: cleanName(f.name) || 'Untitled',
@@ -294,9 +301,9 @@ export async function importData(data) {
   const isFolder = (id) => validId(id) && F + id in items;
   for (const k of Object.keys(items)) if (!isFolder(items[k].parentId)) items[k].parentId = null;
   for (const p of data.projects) {
-    if (!validId(p.id) || typeof p.name !== 'string') throw new Error('Invalid project in file');
+    if (!isObject(p) || !validId(p.id) || typeof p.name !== 'string') throw new Error('Invalid project in file');
     const days = {};
-    for (const [k, v] of Object.entries(p.days || {})) {
+    for (const [k, v] of Object.entries(isObject(p.days) ? p.days : {})) {
       if (/^\d{4}-\d{2}(-\d{2})?$/.test(k) && Number.isFinite(v) && v > 0) days[k] = Math.round(v);
     }
     items[P + p.id] = {
@@ -308,8 +315,19 @@ export async function importData(data) {
     };
     if (Object.keys(days).length) items[D + p.id] = compact(days);
   }
+  const count = (prefix) => Object.keys(items).filter((k) => k.startsWith(prefix)).length;
+  return { items, projects: count(P), folders: count(F) };
+}
+
+// Replaces all current data with prepared items. New data is written before old keys are
+// removed, so a failed write (e.g. over quota) leaves the current data untouched.
+export async function applyImport({ items }) {
   const old = Object.keys(await area().get(null)).filter(isOurKey);
   await area().set(items);
   const stale = old.filter((k) => !(k in items));
   if (stale.length) await area().remove(stale);
+}
+
+export async function importData(data) {
+  await applyImport(prepareImport(data));
 }

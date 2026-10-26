@@ -45,9 +45,10 @@ To update, unzip the new version over the same folder and click ⟳ on the exten
 On each device, turn on **Settings → Sync → Extensions** and install P-Planner the same way (store or zip).
 The store and zip versions have different IDs and do not share data; move it with **Export** and **Import**.
 
-## Privacy
+## Privacy and security
 
 No accounts, servers or analytics. See [PRIVACY.md](PRIVACY.md).
+Install only from the Chrome Web Store or this repository's releases; see [SECURITY.md](SECURITY.md) to verify downloads.
 
 ## License
 

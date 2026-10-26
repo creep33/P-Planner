@@ -372,9 +372,11 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-$('export-json').addEventListener('click', () => {
-  download(`p-planner-backup-${store.dateKey(Date.now())}.json`, store.toJSON({ projects, folders }), 'application/json');
-});
+function exportBackup(prefix = 'p-planner-backup') {
+  download(`${prefix}-${store.dateKey(Date.now())}.json`, store.toJSON({ projects, folders }), 'application/json');
+}
+
+$('export-json').addEventListener('click', () => exportBackup());
 
 // The file picker steals focus and closes the popup, so import runs from a full tab.
 $('import-json').addEventListener('click', () => {
@@ -382,13 +384,28 @@ $('import-json').addEventListener('click', () => {
   else chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?tab') });
 });
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 $('import-file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  if (!confirm('Import replaces ALL current projects and folders with the ones in the file. Continue?')) return;
   await run(async () => {
-    await store.importData(JSON.parse(await file.text()));
+    if (file.size > store.MAX_BACKUP_BYTES) throw new Error('File too large for a P-Planner backup');
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      throw new Error('Invalid file');
+    }
+    const plan = store.prepareImport(data);
+    const message =
+      `Import replaces your ${plural(projects.length, 'project')} and ${plural(folders.length, 'folder')} ` +
+      `on every synced device with ${plural(plan.projects, 'project')} and ${plural(plan.folders, 'folder')} from the file.\n\n` +
+      'A backup of your current data will be downloaded first. Continue?';
+    if (!confirm(message)) return;
+    exportBackup('p-planner-before-import');
+    await store.applyImport(plan);
     currentFolder = null;
     saveLocation();
     await refresh();

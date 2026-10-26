@@ -58,7 +58,7 @@ window.chrome = {
 };`;
 
 const storeSrc = read('store.js');
-const exportsList = [...storeSrc.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]);
+const exportsList = [...storeSrc.matchAll(/export (?:async )?(?:function|const) (\w+)/g)].map((m) => m[1]);
 const storeIIFE = `const store = (() => {\n${storeSrc.replace(/^export /gm, '')}\nreturn { ${exportsList.join(', ')} };\n})();`;
 const popupSrc = read('popup.js').replace(/^import .*$/m, '');
 
